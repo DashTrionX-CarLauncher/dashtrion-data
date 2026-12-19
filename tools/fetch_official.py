@@ -73,10 +73,11 @@ def naodos():
 
 
 def neaodos():
-    t = page_text(get(NEAODOS))
+    raw = get(NEAODOS)
+    t = page_text(raw)
     rows = re.findall(r"((?:Μετωπικά|Πλευρικά) Διόδια [^\d€]+?)\s+(\d+(?:,\d+)?) €\s+(\d+(?:,\d+)?) €", t)
     if len(rows) < 5:
-        raise ValueError(f"ο πίνακας τιμών δεν διαβάστηκε ({len(rows)} γραμμές)")
+        raise ValueError(f"ο πίνακας τιμών δεν διαβάστηκε ({len(rows)} γραμμές, σελίδα {len(raw)} bytes: «{t[:160]}»)")
     # η δεύτερη στήλη: «Ελαφριά Οχήματα» (επιβατικά)
     return [("n", name.strip(), None, num(car)) for name, _, car in rows]
 
