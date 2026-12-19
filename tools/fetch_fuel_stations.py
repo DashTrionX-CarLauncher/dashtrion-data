@@ -53,6 +53,18 @@ def query():
     raise RuntimeError(last)
 
 
+# τα καύσιμα που δηλώνει το OpenStreetMap για το πρατήριο (fuel:*=yes), με σύντομο κωδικό
+FUELS = [
+    ("95", ("fuel:octane_95", "fuel:e10", "fuel:gasoline")),
+    ("98", ("fuel:octane_98",)),
+    ("100", ("fuel:octane_100",)),
+    ("diesel", ("fuel:diesel", "fuel:euro_diesel", "fuel:GTL_diesel", "fuel:biodiesel")),
+    ("lpg", ("fuel:lpg", "fuel:propane")),
+    ("cng", ("fuel:cng",)),
+    ("adblue", ("fuel:adblue",)),
+]
+
+
 def stations(data):
     out = []
     for el in data.get("elements", []):
@@ -65,7 +77,9 @@ def stations(data):
             continue
         name = (t.get("name:el") or t.get("name") or "").strip()
         brand = (t.get("brand") or t.get("operator") or "").strip()
-        out.append([round(lat, 6), round(lon, 6), name, brand])
+        fuels = "|".join(code for code, keys in FUELS if any(t.get(k) == "yes" for k in keys))
+        hours = (t.get("opening_hours") or "").strip()[:80]
+        out.append([round(lat, 6), round(lon, 6), name, brand, fuels, hours])
     out.sort()
     return out
 
@@ -97,7 +111,8 @@ def main():
         "updated": datetime.date.today().isoformat(),
         "source": "© OpenStreetMap contributors, ODbL (amenity=fuel)",
         "area": AREA,
-        "fields": ["lat", "lon", "name", "brand"],
+        "fields": ["lat", "lon", "name", "brand", "fuels", "hours"],
+        "fuel_codes": [c for c, _ in FUELS],
         "stations": new,
     }
     os.makedirs(os.path.dirname(FILE), exist_ok=True)
