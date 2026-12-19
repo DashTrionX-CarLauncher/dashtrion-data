@@ -8,6 +8,7 @@
 import datetime
 import json
 import os
+import socket
 import sys
 import time
 import urllib.parse
@@ -25,6 +26,11 @@ MAX_DROP = 0.15
 MIN_COUNT = 1000
 
 
+# Οι runners του GitHub δεν φτάνουν πάντα το Overpass μέσω IPv6 ("Network is unreachable"): μόνο IPv4.
+_getaddrinfo = socket.getaddrinfo
+socket.getaddrinfo = lambda host, port, family=0, *a, **k: _getaddrinfo(host, port, socket.AF_INET, *a, **k)
+
+
 def query():
     local = os.environ.get("FUEL_TEST_FILE")  # for testing: an Overpass answer already downloaded
     if local:
@@ -34,7 +40,7 @@ def query():
     q = f'[out:json][timeout:240];(node["amenity"="fuel"]({b});way["amenity"="fuel"]({b}););out center tags;'
     body = urllib.parse.urlencode({"data": q}).encode()
     last = None
-    for attempt in range(3):
+    for attempt in range(4):
         for ep in ENDPOINTS:
             try:
                 req = urllib.request.Request(ep, data=body, headers={"User-Agent": UA})
@@ -49,7 +55,8 @@ def query():
             except Exception as e:
                 last = f"{ep}: {e}"
                 print("αποτυχία", last)
-        time.sleep(60)
+        if attempt < 3:
+            time.sleep(120 * (attempt + 1))
     raise RuntimeError(last)
 
 
