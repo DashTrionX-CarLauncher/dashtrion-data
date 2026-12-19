@@ -1,0 +1,38 @@
+name: Δημοσίευση τιμών
+# Κάθε αλλαγή στα αρχεία τιμών (data/): έλεγχος, υπογραφή και δημοσίευση στο GitHub Pages.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Έλεγχος ότι τα αρχεία διαβάζονται
+        run: for f in $(find data -name '*.json'); do python3 -m json.tool "$f" > /dev/null || exit 1; done
+      - name: Υπογραφή (η εφαρμογή δέχεται μόνο υπογεγραμμένα αρχεία)
+        env:
+          KEY: ${{ secrets.DATA_SIGNING_KEY }}
+        run: |
+          test -n "$KEY" || { echo "Λείπει το DATA_SIGNING_KEY"; exit 1; }
+          mkdir -p site && cp -r data/. site/
+          umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.pem"
+          for f in $(find site -name '*.json'); do openssl dgst -sha256 -sign "$RUNNER_TEMP/key.pem" -out "$f.sig" "$f"; done
+          rm -f "$RUNNER_TEMP/key.pem"
+          touch site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
