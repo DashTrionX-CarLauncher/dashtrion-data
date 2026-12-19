@@ -8,6 +8,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  issues: write
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -21,6 +22,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Έλεγχος ότι τα αρχεία διαβάζονται
         run: for f in $(find data -name '*.json'); do python3 -m json.tool "$f" > /dev/null || exit 1; done
+      - name: Φύλακας τιμών (σταματά απότομες ή παράλογες αλλαγές)
+        run: python3 tools/check.py
+      - name: Ειδοποίηση αν σταμάτησε
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="Οι νέες τιμές ΔΕΝ δημοσιεύτηκαν: οι μονάδες κρατούν τις προηγούμενες. Λόγοι:"$'\n\n'"$(cat check-problems.txt 2>/dev/null || echo 'δείτε το log της εκτέλεσης')"$'\n\n'"Εκτέλεση: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Ο φύλακας τιμών σταμάτησε μια αλλαγή" --body "$body"
       - name: Υπογραφή (η εφαρμογή δέχεται μόνο υπογεγραμμένα αρχεία)
         env:
           KEY: ${{ secrets.DATA_SIGNING_KEY }}

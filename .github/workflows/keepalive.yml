@@ -1,0 +1,21 @@
+name: Διατήρηση ενεργού αποθετηρίου
+# Το GitHub απενεργοποιεί τις προγραμματισμένες εργασίες ενός δημόσιου αποθετηρίου μετά από 60 μέρες
+# χωρίς αλλαγές: μια μικρή αλλαγή κάθε μήνα το κρατά ενεργό.
+on:
+  schedule:
+    - cron: "17 5 1 * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          date -u +%Y-%m-%d > .github/last-check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add .github/last-check
+          git commit -m "Μηνιαίος έλεγχος" || exit 0
+          git push
