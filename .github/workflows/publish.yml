@@ -19,7 +19,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Έλεγχος ότι τα αρχεία διαβάζονται
         run: for f in $(find data -name '*.json'); do python3 -m json.tool "$f" > /dev/null || exit 1; done
       - name: Φύλακας τιμών (σταματά απότομες ή παράλογες αλλαγές)
@@ -41,8 +41,8 @@ jobs:
           for f in $(find site -name '*.json'); do openssl dgst -sha256 -sign "$RUNNER_TEMP/key.pem" -out "$f.sig" "$f"; done
           rm -f "$RUNNER_TEMP/key.pem"
           touch site/.nojekyll
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
