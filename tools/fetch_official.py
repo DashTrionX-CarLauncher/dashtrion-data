@@ -15,6 +15,7 @@ import html
 import io
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 
@@ -151,10 +152,18 @@ def main():
         data = json.load(f)
     stations = data["stations"]
     for name, fn in (("naodos.gr", naodos), ("neaodos.gr", neaodos), ("olympiaodos.gr", olympia)):
-        try:
-            found = fn()
-        except Exception as e:
-            problems.append(f"{name}: {e}")
+        found = None
+        # a page that fails once (busy server, a passing error page) is tried again before it is reported
+        for attempt in range(3):
+            try:
+                found = fn()
+                break
+            except Exception as e:
+                err = e
+                if attempt < 2:
+                    time.sleep(30)
+        if found is None:
+            problems.append(f"{name}: {err}")
             continue
         for kind, key, frm, p in found:
             for st in stations:
