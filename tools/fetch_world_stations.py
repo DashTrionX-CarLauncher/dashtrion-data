@@ -1,0 +1,282 @@
+"""Τα πρατήρια καυσίμων όλων των χωρών του κόσμου, από το OpenStreetMap, για τους offline χάρτες.
+
+Πηγή: τα έτοιμα αρχεία ανά χώρα της Geofabrik (download.geofabrik.de), δωρεάν για κάθε χρήση, και
+εμπορική. Δεν χρησιμοποιούμε τον δημόσιο server του Overpass, που ζητά οι εμπορικές εφαρμογές να μη
+βασίζονται σε αυτόν. Τα δεδομένα είναι © OpenStreetMap contributors, με άδεια ODbL: τα αρχεία που
+βγάζουμε εδώ δημοσιεύονται με την ίδια άδεια και με αναφορά της πηγής.
+
+Ένα αρχείο ανά χώρα (όπως τη χωρίζει η Geofabrik), σε φάκελο ανά ήπειρο
+(data/fuel_stations/<ήπειρος>/<χώρα>.json). Μια μεγάλη χώρα μοιράζεται σε κομμάτια (κάθε κομμάτι
+μια περιοχή), ώστε μια μονάδα να κατεβάζει και να διαβάζει μόνο ό,τι πέφτει μέσα στους χάρτες της.
+Το ευρετήριο (data/fuel_stations/index.json) λέει ποια κομμάτια υπάρχουν, την περιοχή και την
+έκδοση του καθενός.
+
+Κάθε εκτέλεση ανανεώνει τις χώρες που ελέγχθηκαν πριν από μία εβδομάδα και πάνω, όσες χωρούν στον
+χρόνο της (--minutes), μία μία: κάθε αρχείο της Geofabrik κατεβαίνει το πολύ μία φορά την εβδομάδα.
+
+Η Ελλάδα έχει δική της εργασία (fetch_fuel_stations.py), όπως ήταν: εδώ μπαίνει μόνο στο ευρετήριο.
+
+Ο φύλακας, για κάθε χώρα: αν η νέα λίστα έχει απότομα πολύ λιγότερα πρατήρια (πάνω από 15%) ή καθόλου
+ενώ πριν είχε, η λήψη μάλλον ήταν ελλιπής: η χώρα μένει όπως ήταν και γράφεται στο fuel-world-problems.txt.
+"""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import urllib.request
+
+import osmium
+
+ROOT = "data/fuel_stations"
+INDEX = f"{ROOT}/index.json"
+GREECE = "fuel_stations/fuel_stations_gr.json"  # η διαδρομή που διαβάζουν και οι παλαιότερες εκδόσεις
+GEOFABRIK = "https://download.geofabrik.de/index-v1-nogeom.json"
+UA = "dashtrion-data fuel stations (+https://github.com/DashTrionX-CarLauncher/dashtrion-data)"
+MAX_DROP = 0.15
+PART_MAX = 15000   # πάνω από τόσα πρατήρια σε μια περιοχή, η περιοχή μοιράζεται στα τέσσερα
+EVERY_DAYS = 7
+SOURCE = "© OpenStreetMap contributors, ODbL (amenity=fuel), μέσω Geofabrik (download.geofabrik.de)"
+LICENSE = ("Open Database License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/ · "
+           "https://www.openstreetmap.org/copyright")
+# ο φάκελος κάθε ηπείρου (η Ρωσία, που η Geofabrik έχει μόνη της, στην Ευρώπη)
+CONTINENT = {"africa": "africa", "asia": "asia", "australia-oceania": "oceania", "central-america": "central_america",
+             "europe": "europe", "north-america": "north_america", "south-america": "south_america", "russia": "europe"}
+
+# τα καύσιμα που δηλώνει το OpenStreetMap για το πρατήριο (fuel:*=yes), με σύντομο κωδικό
+FUELS = [
+    ("95", ("fuel:octane_95", "fuel:e10", "fuel:gasoline")),
+    ("98", ("fuel:octane_98",)),
+    ("100", ("fuel:octane_100",)),
+    ("diesel", ("fuel:diesel", "fuel:euro_diesel", "fuel:GTL_diesel", "fuel:biodiesel")),
+    ("lpg", ("fuel:lpg", "fuel:propane")),
+    ("cng", ("fuel:cng",)),
+    ("adblue", ("fuel:adblue",)),
+]
+
+
+def fetch(url, dest=None):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    last = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                if dest is None:
+                    return r.read()
+                with open(dest, "wb") as f:
+                    shutil.copyfileobj(r, f, 1 << 20)
+                return dest
+        except Exception as e:
+            last = e
+            print("  αποτυχία λήψης", url, e)
+            time.sleep(30 * (attempt + 1))
+    raise RuntimeError(f"{url}: {last}")
+
+
+def units():
+    """Οι χώρες όπως τις χωρίζει η Geofabrik: id → (όνομα, κωδικοί ISO, ήπειρος, αρχεία .pbf)."""
+    regions = {f["properties"]["id"]: f["properties"] for f in json.loads(fetch(GEOFABRIK))["features"]}
+    kids = {}
+    for p in regions.values():
+        kids.setdefault(p.get("parent"), []).append(p)
+
+    def top(p):
+        while p.get("parent"):
+            p = regions[p["parent"]]
+        return p["id"]
+    out = {}
+    for p in regions.values():
+        iso = p.get("iso3166-1:alpha2")
+        cont = CONTINENT.get(top(p))
+        if not iso or not cont or iso == ["GR"]:
+            continue  # η Ελλάδα έχει δική της εργασία (fetch_fuel_stations.py): εδώ μπαίνει μόνο στο ευρετήριο
+        # μια μεγάλη χώρα κατεβαίνει ανά περιοχή της (μικρότερα αρχεία)· όσες περιοχές είναι χώρες μόνες τους, χωριστά
+        parts = [k for k in kids.get(p["id"], []) if not k.get("iso3166-1:alpha2")]
+        pbfs = [k["urls"]["pbf"] for k in parts] or [p["urls"]["pbf"]]
+        out[p["id"]] = (p["name"], iso, cont, pbfs)
+    return out
+
+
+def stations(pbf):
+    """Τα πρατήρια ενός αρχείου .pbf: σημεία, και κτίρια/περιοχές (στο κέντρο τους)."""
+    fuel = osmium.filter.TagFilter(("amenity", "fuel"))
+    found, ways = [], []
+    for o in osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY).with_filter(fuel):
+        t = dict(o.tags)
+        if o.is_node():
+            if o.location.valid():
+                found.append((o.location.lat, o.location.lon, t))
+        else:
+            ways.append(([n.ref for n in o.nodes], t))
+    if ways:
+        need = {r for refs, _ in ways for r in refs}
+        at = {}
+        for n in osmium.FileProcessor(pbf, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(need)):
+            if n.location.valid():
+                at[n.id] = (n.location.lat, n.location.lon)
+        for refs, t in ways:
+            pts = [at[r] for r in dict.fromkeys(refs) if r in at]
+            if pts:
+                found.append((sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), t))
+    out = set()
+    for lat, lon, t in found:
+        if t.get("access") in ("private", "no"):
+            continue  # δεξαμενές εταιρειών, αμαξοστάσια: όχι για το κοινό
+        name = (t.get("name") or "").strip()
+        brand = (t.get("brand") or t.get("operator") or "").strip()
+        fuels = "|".join(code for code, keys in FUELS if any(t.get(k) == "yes" for k in keys))
+        hours = (t.get("opening_hours") or "").strip()[:80]
+        out.add((round(lat, 6), round(lon, 6), name, brand, fuels, hours))
+    return out
+
+
+def split(rows, s=-90.0, w=-180.0, n=90.0, e=180.0):
+    """Μοιράζει τα πρατήρια σε περιοχές με το πολύ PART_MAX η καθεμιά (τετράγωνα στα τέσσερα)."""
+    if len(rows) <= PART_MAX or (n - s) < 0.5:
+        return [rows] if rows else []
+    ml, mo = (s + n) / 2, (w + e) / 2
+    out = []
+    for a, b, c, d in ((s, w, ml, mo), (s, mo, ml, e), (ml, w, n, mo), (ml, mo, n, e)):
+        sub = [r for r in rows if (a <= r[0] < c or (c == n and r[0] == n)) and (b <= r[1] < d or (d == e and r[1] == e))]
+        out += split(sub, a, b, c, d)
+    return out
+
+
+def box(rows):
+    la = [r[0] for r in rows]; lo = [r[1] for r in rows]
+    return [min(la), min(lo), max(la), max(lo)]
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+        f.write("\n")
+
+
+def update(uid, unit, entry, today, problems, tmp):
+    """Κατεβάζει μια χώρα· True αν άλλαξε κάτι στα αρχεία της."""
+    name, iso, cont, pbfs = unit
+    new = set()
+    try:
+        for url in pbfs:
+            f = fetch(url, os.path.join(tmp, "region.osm.pbf"))
+            new |= stations(f)
+            os.remove(f)
+    except Exception as e:
+        entry["tried"] = today  # πάει στο τέλος της σειράς: δεν τρώει τον χρόνο των άλλων κάθε μέρα
+        problems.append(f"{name}: η λήψη απέτυχε: {e}")
+        return False
+    new = sorted(new)
+    prev_n = entry.get("n", 0)
+    if prev_n and not new:
+        entry["tried"] = today
+        problems.append(f"{name}: κανένα πρατήριο ενώ πριν ήταν {prev_n}")
+        return False
+    if prev_n and len(new) < prev_n * (1 - MAX_DROP):
+        entry["tried"] = today
+        problems.append(f"{name}: απότομη μείωση πρατηρίων {prev_n} → {len(new)}")
+        return False
+    entry["checked"] = today
+    entry.pop("tried", None)
+    old_paths = {p["path"] for p in entry.get("parts", [])}
+    groups = split(new)
+    parts, changed = [], False
+    for i, rows in enumerate(groups):
+        path = f"fuel_stations/{cont}/{uid}{'' if len(groups) == 1 else f'_{i + 1}'}.json"
+        rows = [list(r) for r in rows]
+        old = read(f"data/{path}")
+        v = (old or {}).get("version", 0)
+        if not old or old.get("stations") != rows:
+            v += 1
+            write(f"data/{path}", {
+                "version": v, "updated": today, "source": SOURCE, "license": LICENSE,
+                "country": name, "iso": iso, "area": dict(zip("swne", box(rows))),
+                "fields": ["lat", "lon", "name", "brand", "fuels", "hours"],
+                "fuel_codes": [c for c, _ in FUELS], "stations": rows,
+            })
+            changed = True
+        parts.append({"path": path, "v": v, "n": len(rows), "b": box(rows)})
+    for path in old_paths - {p["path"] for p in parts}:  # η χώρα μοιράστηκε αλλιώς: τα παλιά κομμάτια φεύγουν
+        try:
+            os.remove(f"data/{path}")
+        except OSError:
+            pass
+        changed = True
+    if changed:
+        entry["updated"] = today
+    entry.update({"name": name, "iso": iso, "continent": cont, "n": len(new), "parts": parts})
+    print(f"  {name}: {len(new)} πρατήρια σε {len(parts)} αρχεία{' · αλλαγή' if changed else ''}")
+    return changed
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--minutes", type=float, default=60, help="πόσος χρόνος για λήψεις σε αυτή την εκτέλεση")
+    ap.add_argument("--only", default="", help="μόνο αυτές οι χώρες (κωδικοί ISO ή id της Geofabrik, π.χ. CY,malta)")
+    args = ap.parse_args()
+    today = datetime.date.today()
+    index = read(INDEX) or {"version": 0, "countries": {}}
+    entries = index["countries"]
+    all_units = units()
+    only = {c.strip() for c in args.only.split(",") if c.strip()}
+    if only:
+        todo = [u for u, (_, iso, _, _) in all_units.items() if u in only or any(c in only for c in iso)]
+    else:
+        due = (today - datetime.timedelta(days=EVERY_DAYS)).isoformat()
+
+        def last(u):
+            e = entries.get(u, {})
+            return max(e.get("checked", ""), e.get("tried", ""))
+        todo = sorted((u for u in all_units if last(u) <= due), key=lambda u: (last(u), u))
+    print(f"{len(all_units)} χώρες στη Geofabrik, {len(todo)} για ανανέωση")
+    end = time.time() + args.minutes * 60
+    problems, changed = [], False
+    tmp = tempfile.mkdtemp(prefix="fuel-")
+    try:
+        for uid in todo:
+            if time.time() > end:
+                break
+            print(f"{uid} ({all_units[uid][2]}, {len(all_units[uid][3])} αρχεία)")
+            changed |= update(uid, all_units[uid], entries.setdefault(uid, {}), today.isoformat(), problems, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    # η Ελλάδα, από τη δική της εργασία
+    gr = read(f"data/{GREECE}")
+    if gr and gr.get("stations"):
+        rows = gr["stations"]
+        g = {"name": "Greece", "iso": ["GR"], "continent": "europe", "n": len(rows),
+             "updated": gr.get("updated", ""), "checked": gr.get("updated", ""),
+             "parts": [{"path": GREECE, "v": gr.get("version", 1), "n": len(rows), "b": box(rows)}]}
+        if entries.get("greece", {}).get("parts") != g["parts"]:
+            changed = True
+        entries["greece"] = g
+    if changed:
+        index["version"] = index.get("version", 0) + 1
+        index["updated"] = today.isoformat()
+    index["source"] = SOURCE
+    index["license"] = LICENSE
+    index["countries"] = dict(sorted(entries.items()))
+    write(INDEX, index)
+    total = sum(e.get("n", 0) for e in entries.values())
+    print(f"Ευρετήριο: {len(entries)} χώρες, {total} πρατήρια, version {index['version']}")
+    if problems:
+        print("\n".join(problems))
+        with open("fuel-world-problems.txt", "w", encoding="utf-8") as f:
+            f.write("".join(f"- {p}\n" for p in problems))
+
+
+if __name__ == "__main__":
+    main()
+    sys.exit(0)
