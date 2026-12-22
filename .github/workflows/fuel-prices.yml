@@ -1,0 +1,47 @@
+name: Μέσες τιμές καυσίμων ανά νομό
+# Κάθε πρωί: το νεότερο επίσημο ημερήσιο δελτίο του Παρατηρητηρίου Τιμών (fuelprices.gr).
+on:
+  schedule:
+    - cron: "15 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+  actions: write
+concurrency:
+  group: fuel-prices
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Ανάγνωση του δελτίου
+        run: |
+          pip install pypdf
+          python tools/fetch_fuel_prices.py
+      - name: Αποθήκευση και δημοσίευση
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain -- data)" ]; then echo "Καμία αλλαγή"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git commit -m "Μέσες τιμές καυσίμων ανά νομό ($(date -u +%F))"
+          git push
+          gh workflow run publish.yml --ref main
+      - name: Ειδοποίηση αν το δελτίο δεν διαβάστηκε
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s fuel-prices-problems.txt ] || exit 0
+          title="Οι τιμές καυσίμων δεν ενημερώθηκαν"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq length)
+          [ "$open" = "0" ] || exit 0
+          body="Οι μονάδες κρατούν τις προηγούμενες τιμές. Αν το δελτίο απλώς άργησε, η επόμενη μέρα το διορθώνει μόνη της."$'\n\n'"$(cat fuel-prices-problems.txt)"$'\n\n'"Εκτέλεση: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
