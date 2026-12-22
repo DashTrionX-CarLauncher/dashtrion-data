@@ -1,6 +1,6 @@
 name: Πρατήρια καυσίμων όλου του κόσμου
 # Κάθε μέρα: οι χώρες που ελέγχθηκαν πριν από μία εβδομάδα και πάνω, όσες χωρούν σε ~60 λεπτά.
-# Πηγή: τα αρχεία ανά χώρα της Geofabrik (OpenStreetMap, ODbL). Η Ελλάδα έχει τη δική της εργασία.
+# Πηγή: τα αρχεία ανά χώρα της Geofabrik (OpenStreetMap, ODbL). Και η Ελλάδα από εδώ.
 on:
   schedule:
     - cron: "0 1 * * *"
@@ -11,6 +11,9 @@ on:
         default: "60"
       only:
         description: "Μόνο αυτές οι χώρες (π.χ. CY,BG ή malta), κενό: όσες είναι για ανανέωση"
+        default: ""
+      fresh:
+        description: "Χώρες που ξεκινούν από την αρχή (id της Geofabrik), χωρίς σύγκριση με την προηγούμενη λίστα"
         default: ""
 permissions:
   contents: write
@@ -32,9 +35,10 @@ jobs:
         env:
           MINUTES: ${{ inputs.minutes || '60' }}
           ONLY: ${{ inputs.only || '' }}
+          FRESH: ${{ inputs.fresh || '' }}
         run: |
           pip install osmium
-          python tools/fetch_world_stations.py --minutes "$MINUTES" --only "$ONLY"
+          python tools/fetch_world_stations.py --minutes "$MINUTES" --only "$ONLY" --fresh "$FRESH"
       - name: Αποθήκευση και δημοσίευση
         env:
           GH_TOKEN: ${{ github.token }}

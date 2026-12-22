@@ -14,7 +14,8 @@
 Κάθε εκτέλεση ανανεώνει τις χώρες που ελέγχθηκαν πριν από μία εβδομάδα και πάνω, όσες χωρούν στον
 χρόνο της (--minutes), μία μία: κάθε αρχείο της Geofabrik κατεβαίνει το πολύ μία φορά την εβδομάδα.
 
-Η Ελλάδα έχει δική της εργασία (fetch_fuel_stations.py), όπως ήταν: εδώ μπαίνει μόνο στο ευρετήριο.
+Η Ελλάδα γράφεται σε ένα αρχείο, στη διαδρομή που διαβάζουν και οι παλαιότερες εκδόσεις της εφαρμογής, με τα
+ελληνικά ονόματα (name:el) όπου υπάρχουν.
 
 Ο φύλακας, για κάθε χώρα: αν η νέα λίστα έχει απότομα πολύ λιγότερα πρατήρια (πάνω από 15%) ή καθόλου
 ενώ πριν είχε, η λήψη μάλλον ήταν ελλιπής: η χώρα μένει όπως ήταν και γράφεται στο fuel-world-problems.txt.
@@ -91,8 +92,8 @@ def units():
     for p in regions.values():
         iso = p.get("iso3166-1:alpha2")
         cont = CONTINENT.get(top(p))
-        if not iso or not cont or iso == ["GR"]:
-            continue  # η Ελλάδα έχει δική της εργασία (fetch_fuel_stations.py): εδώ μπαίνει μόνο στο ευρετήριο
+        if not iso or not cont:
+            continue
         # μια μεγάλη χώρα κατεβαίνει ανά περιοχή της (μικρότερα αρχεία)· όσες περιοχές είναι χώρες μόνες τους, χωριστά
         parts = [k for k in kids.get(p["id"], []) if not k.get("iso3166-1:alpha2")]
         pbfs = [k["urls"]["pbf"] for k in parts] or [p["urls"]["pbf"]]
@@ -100,7 +101,7 @@ def units():
     return out
 
 
-def stations(pbf):
+def stations(pbf, greek=False):
     """Τα πρατήρια ενός αρχείου .pbf: σημεία, και κτίρια/περιοχές (στο κέντρο τους)."""
     fuel = osmium.filter.TagFilter(("amenity", "fuel"))
     found, ways = [], []
@@ -125,7 +126,7 @@ def stations(pbf):
     for lat, lon, t in found:
         if t.get("access") in ("private", "no"):
             continue  # δεξαμενές εταιρειών, αμαξοστάσια: όχι για το κοινό
-        name = (t.get("name") or "").strip()
+        name = ((t.get("name:el") if greek else None) or t.get("name") or "").strip()
         brand = (t.get("brand") or t.get("operator") or "").strip()
         fuels = "|".join(code for code, keys in FUELS if any(t.get(k) == "yes" for k in keys))
         hours = (t.get("opening_hours") or "").strip()[:80]
@@ -165,21 +166,22 @@ def write(path, obj):
         f.write("\n")
 
 
-def update(uid, unit, entry, today, problems, tmp):
+def update(uid, unit, entry, today, problems, tmp, fresh=()):
     """Κατεβάζει μια χώρα· True αν άλλαξε κάτι στα αρχεία της."""
     name, iso, cont, pbfs = unit
+    greek = iso == ["GR"]
     new = set()
     try:
         for url in pbfs:
             f = fetch(url, os.path.join(tmp, "region.osm.pbf"))
-            new |= stations(f)
+            new |= stations(f, greek)
             os.remove(f)
     except Exception as e:
         entry["tried"] = today  # πάει στο τέλος της σειράς: δεν τρώει τον χρόνο των άλλων κάθε μέρα
         problems.append(f"{name}: η λήψη απέτυχε: {e}")
         return False
     new = sorted(new)
-    prev_n = entry.get("n", 0)
+    prev_n = 0 if uid in fresh else entry.get("n", 0)
     if prev_n and not new:
         entry["tried"] = today
         problems.append(f"{name}: κανένα πρατήριο ενώ πριν ήταν {prev_n}")
@@ -191,10 +193,10 @@ def update(uid, unit, entry, today, problems, tmp):
     entry["checked"] = today
     entry.pop("tried", None)
     old_paths = {p["path"] for p in entry.get("parts", [])}
-    groups = split(new)
+    groups = [new] if greek else split(new)  # η Ελλάδα: ένα αρχείο, εκεί που το διαβάζουν και οι παλαιότερες εκδόσεις
     parts, changed = [], False
     for i, rows in enumerate(groups):
-        path = f"fuel_stations/{cont}/{uid}{'' if len(groups) == 1 else f'_{i + 1}'}.json"
+        path = GREECE if greek else f"fuel_stations/{cont}/{uid}{'' if len(groups) == 1 else f'_{i + 1}'}.json"
         rows = [list(r) for r in rows]
         old = read(f"data/{path}")
         v = (old or {}).get("version", 0)
@@ -225,7 +227,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=60, help="πόσος χρόνος για λήψεις σε αυτή την εκτέλεση")
     ap.add_argument("--only", default="", help="μόνο αυτές οι χώρες (κωδικοί ISO ή id της Geofabrik, π.χ. CY,malta)")
+    ap.add_argument("--fresh", default="", help="χώρες (id της Geofabrik) που ξεκινούν από την αρχή: ο φύλακας δεν συγκρίνει με την προηγούμενη λίστα")
     args = ap.parse_args()
+    fresh = {c.strip() for c in args.fresh.split(",") if c.strip()}
     today = datetime.date.today()
     index = read(INDEX) or {"version": 0, "countries": {}}
     entries = index["countries"]
@@ -249,19 +253,9 @@ def main():
             if time.time() > end:
                 break
             print(f"{uid} ({all_units[uid][2]}, {len(all_units[uid][3])} αρχεία)")
-            changed |= update(uid, all_units[uid], entries.setdefault(uid, {}), today.isoformat(), problems, tmp)
+            changed |= update(uid, all_units[uid], entries.setdefault(uid, {}), today.isoformat(), problems, tmp, fresh)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    # η Ελλάδα, από τη δική της εργασία
-    gr = read(f"data/{GREECE}")
-    if gr and gr.get("stations"):
-        rows = gr["stations"]
-        g = {"name": "Greece", "iso": ["GR"], "continent": "europe", "n": len(rows),
-             "updated": gr.get("updated", ""), "checked": gr.get("updated", ""),
-             "parts": [{"path": GREECE, "v": gr.get("version", 1), "n": len(rows), "b": box(rows)}]}
-        if entries.get("greece", {}).get("parts") != g["parts"]:
-            changed = True
-        entries["greece"] = g
     if changed:
         index["version"] = index.get("version", 0) + 1
         index["updated"] = today.isoformat()
