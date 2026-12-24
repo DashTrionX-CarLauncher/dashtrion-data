@@ -13,6 +13,8 @@
 
 Κάθε εκτέλεση ανανεώνει τις χώρες που ελέγχθηκαν πριν από μία εβδομάδα και πάνω, όσες χωρούν στον
 χρόνο της (--minutes), μία μία: κάθε αρχείο της Geofabrik κατεβαίνει το πολύ μία φορά την εβδομάδα.
+Το ευρετήριο γράφεται μετά από κάθε χώρα. Μια χώρα με πολλές περιοχές (π.χ. οι ΗΠΑ) που δεν χωρά στον
+χρόνο μιας εκτέλεσης μένει μισή στο work/ (δεν δημοσιεύεται) και συνεχίζει πρώτη στην επόμενη.
 
 Η Ελλάδα γράφεται σε ένα αρχείο, στη διαδρομή που διαβάζουν και οι παλαιότερες εκδόσεις της εφαρμογής, με τα
 ελληνικά ονόματα (name:el) όπου υπάρχουν.
@@ -22,6 +24,7 @@
 """
 import argparse
 import datetime
+import gzip
 import json
 import os
 import shutil
@@ -34,6 +37,7 @@ import osmium
 
 ROOT = "data/fuel_stations"
 INDEX = f"{ROOT}/index.json"
+WORK = "work"      # χώρες που έμειναν στη μέση: οι περιοχές που κατέβηκαν ήδη
 GREECE = "fuel_stations/fuel_stations_gr.json"  # η διαδρομή που διαβάζουν και οι παλαιότερες εκδόσεις
 GEOFABRIK = "https://download.geofabrik.de/index-v1-nogeom.json"
 UA = "dashtrion-data fuel stations (+https://github.com/DashTrionX-CarLauncher/dashtrion-data)"
@@ -166,20 +170,59 @@ def write(path, obj):
         f.write("\n")
 
 
-def update(uid, unit, entry, today, problems, tmp, fresh=()):
+def half(uid):
+    return f"{WORK}/{uid}.json.gz"
+
+
+def read_half(uid, today, pbfs):
+    """Όσα κατέβηκαν ήδη για μια χώρα που έμεινε στη μέση: (από πότε, αρχεία, πρατήρια)."""
+    try:
+        with gzip.open(half(uid), "rt", encoding="utf-8") as f:
+            o = json.load(f)
+        old = (datetime.date.fromisoformat(today) - datetime.date.fromisoformat(o["since"])).days
+        if old < EVERY_DAYS and set(o["done"]) <= set(pbfs):
+            return o["since"], o["done"], {tuple(r) for r in o["stations"]}
+    except (OSError, EOFError, ValueError, KeyError):
+        pass
+    return today, [], set()
+
+
+def write_half(uid, since, done, rows):
+    os.makedirs(WORK, exist_ok=True)
+    with gzip.open(half(uid), "wt", encoding="utf-8") as f:
+        json.dump({"since": since, "done": done, "stations": sorted(rows)}, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def drop_half(uid):
+    if os.path.exists(half(uid)):
+        os.remove(half(uid))
+
+
+def update(uid, unit, entry, today, problems, tmp, fresh=(), end=float("inf")):
     """Κατεβάζει μια χώρα· True αν άλλαξε κάτι στα αρχεία της."""
     name, iso, cont, pbfs = unit
     greek = iso == ["GR"]
-    new = set()
+    since, done, new = read_half(uid, today, pbfs)
+    if done:
+        print(f"  συνεχίζει: {len(done)} από {len(pbfs)} περιοχές είναι έτοιμες από {since}")
     try:
         for url in pbfs:
+            if url in done:
+                continue
+            if time.time() > end:
+                print(f"  τέλος χρόνου στις {len(done)} από {len(pbfs)} περιοχές: συνεχίζει στην επόμενη εκτέλεση")
+                return False
             f = fetch(url, os.path.join(tmp, "region.osm.pbf"))
             new |= stations(f, greek)
             os.remove(f)
+            done.append(url)
+            if len(done) < len(pbfs):
+                write_half(uid, since, done, new)
     except Exception as e:
         entry["tried"] = today  # πάει στο τέλος της σειράς: δεν τρώει τον χρόνο των άλλων κάθε μέρα
         problems.append(f"{name}: η λήψη απέτυχε: {e}")
         return False
+    drop_half(uid)
     new = sorted(new)
     prev_n = 0 if uid in fresh else entry.get("n", 0)
     if prev_n and not new:
@@ -243,26 +286,33 @@ def main():
         def last(u):
             e = entries.get(u, {})
             return max(e.get("checked", ""), e.get("tried", ""))
-        todo = sorted((u for u in all_units if last(u) <= due), key=lambda u: (last(u), u))
+        # πρώτα όσες έμειναν στη μέση
+        halves = {u for u in all_units if os.path.exists(half(u))}
+        todo = sorted((u for u in all_units if last(u) <= due or u in halves), key=lambda u: (u not in halves, last(u), u))
     print(f"{len(all_units)} χώρες στη Geofabrik, {len(todo)} για ανανέωση")
     end = time.time() + args.minutes * 60
     problems, changed = [], False
+
+    def save():
+        index["source"] = SOURCE
+        index["license"] = LICENSE
+        index["countries"] = dict(sorted((u, e) for u, e in entries.items() if e))
+        write(INDEX, index)
     tmp = tempfile.mkdtemp(prefix="fuel-")
     try:
         for uid in todo:
             if time.time() > end:
                 break
             print(f"{uid} ({all_units[uid][2]}, {len(all_units[uid][3])} αρχεία)")
-            changed |= update(uid, all_units[uid], entries.setdefault(uid, {}), today.isoformat(), problems, tmp, fresh)
+            if update(uid, all_units[uid], entries.setdefault(uid, {}), today.isoformat(), problems, tmp, fresh, end):
+                if not changed:
+                    index["version"] = index.get("version", 0) + 1
+                    index["updated"] = today.isoformat()
+                changed = True
+            save()  # ό,τι κι αν γίνει στις επόμενες, αυτή η χώρα μένει
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    if changed:
-        index["version"] = index.get("version", 0) + 1
-        index["updated"] = today.isoformat()
-    index["source"] = SOURCE
-    index["license"] = LICENSE
-    index["countries"] = dict(sorted(entries.items()))
-    write(INDEX, index)
+    save()
     total = sum(e.get("n", 0) for e in entries.values())
     print(f"Ευρετήριο: {len(entries)} χώρες, {total} πρατήρια, version {index['version']}")
     if problems:

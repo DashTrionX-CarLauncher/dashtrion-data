@@ -32,6 +32,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Λήψη των πρατηρίων
+        # αν τραβήξει πολύ, σταματά εδώ και όσες χώρες τελείωσαν αποθηκεύονται κανονικά
+        timeout-minutes: 120
         env:
           MINUTES: ${{ inputs.minutes || '60' }}
           ONLY: ${{ inputs.only || '' }}
@@ -40,17 +42,21 @@ jobs:
           pip install osmium
           python tools/fetch_world_stations.py --minutes "$MINUTES" --only "$ONLY" --fresh "$FRESH"
       - name: Αποθήκευση και δημοσίευση
+        if: "!cancelled()"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$(git status --porcelain -- data)" ]; then echo "Καμία αλλαγή"; exit 0; fi
+          # work/: χώρες που έμειναν στη μέση (δεν δημοσιεύονται)
+          mkdir -p work && touch work/.gitkeep
+          if [ -z "$(git status --porcelain -- data work)" ]; then echo "Καμία αλλαγή"; exit 0; fi
+          publish=$(git status --porcelain -- data)
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git add -A data
+          git add -A data work
           git commit -m "Πρατήρια καυσίμων όλου του κόσμου ($(date -u +%F))"
           git pull --rebase
           git push
-          gh workflow run publish.yml --ref main
+          if [ -n "$publish" ]; then gh workflow run publish.yml --ref main; fi
       - name: Ειδοποίηση αν κάποια χώρα δεν ενημερώθηκε
         if: always()
         env:
