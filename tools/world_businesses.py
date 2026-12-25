@@ -107,7 +107,11 @@ def split(cells):
         cut, got = None, 0
         keys = sorted(lines)
         if n <= MAX_PART:                       # μόνο φαρδύ: στο μεγαλύτερο κενό
+            # (νησιά μακριά, π.χ. Αζόρες)· αλλιώς στη μέση του πλάτους, όχι λεπτές φέτες από την άκρη
             cut = max(range(1, len(keys)), key=lambda i: keys[i] - keys[i - 1])
+            if keys[cut] - keys[cut - 1] < 3 * G:
+                mid = (keys[0] + keys[-1]) / 2
+                cut = min(range(1, len(keys)), key=lambda i: abs(keys[i] - mid))
         else:
             for i, k in enumerate(keys):
                 got += lines[k]
