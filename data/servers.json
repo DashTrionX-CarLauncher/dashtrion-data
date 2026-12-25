@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "maps": [
+    "https://ftp-stud.hs-esslingen.de/pub/Mirrors/download.mapsforge.org/maps/v5/",
+    "https://download.mapsforge.org/maps/v5/"
+  ],
+  "roads": [
+    "https://brouter.de/brouter/segments4/"
+  ]
+}
