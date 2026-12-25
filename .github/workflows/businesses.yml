@@ -1,0 +1,63 @@
+name: Επιχειρήσεις όλου του κόσμου
+# Κάθε μέρα κοιτάζει αν βγήκε νέα έκδοση της Overture (μία τον μήνα). Αν όλες οι χώρες την έχουν ήδη,
+# τελειώνει αμέσως· αλλιώς συνεχίζει με τις επόμενες χώρες. Τα αρχεία πάνε στα Releases.
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Λεπτά για χώρες"
+        default: "200"
+      only:
+        description: "Μόνο αυτές οι χώρες (π.χ. CY,BG), κενό: όσες δεν έχουν τη νεότερη έκδοση"
+        default: ""
+permissions:
+  contents: write
+  issues: write
+  actions: write
+concurrency:
+  group: businesses
+  cancel-in-progress: false
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Αρχεία ανά χώρα
+        timeout-minutes: 280
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINUTES: ${{ inputs.minutes || '200' }}
+          ONLY: ${{ inputs.only || '' }}
+        run: |
+          pip install duckdb==2.0.1
+          python tools/world_businesses.py --minutes "$MINUTES" --only "$ONLY"
+      - name: Αποθήκευση και δημοσίευση
+        if: "!cancelled()"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain -- data)" ]; then echo "Καμία αλλαγή"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add -A data
+          git commit -m "Επιχειρήσεις όλου του κόσμου ($(date -u +%F))"
+          for i in 1 2 3; do git pull --rebase && git push && break; sleep 10; done
+          test -z "$(git log origin/main..HEAD --oneline)"
+          gh workflow run publish.yml --ref main
+      - name: Ειδοποίηση αν κάποια χώρα δεν ενημερώθηκε
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s business-problems.txt ] || exit 0
+          title="Κάποιες χώρες δεν ενημερώθηκαν (επιχειρήσεις)"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq length)
+          [ "$open" = "0" ] || exit 0
+          body="Οι μονάδες κρατούν τη λίστα που έχουν για αυτές τις χώρες."$'\n\n'"$(cat business-problems.txt)"$'\n\n'"Εκτέλεση: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
