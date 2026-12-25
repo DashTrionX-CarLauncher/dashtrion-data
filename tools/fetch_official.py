@@ -5,6 +5,8 @@ data/tolls/tolls_gr.json όταν κάτι άλλαξε.
 - Νέα Οδός (neaodos.gr): ο πίνακας ανά σταθμό, με την τιμή που χρεώνεται σήμερα.
 - Ολυμπία Οδός (olympiaodos.gr): οι τιμοκατάλογοι «Toll Prices <έτος> GR.pdf», που ισχύουν από
   την 1η Ιανουαρίου του έτους τους (έρχονται συνήθως από τον Δεκέμβριο).
+- Κεντρική Οδός, Αυτοκινητόδρομος Αιγαίου, Νέα Εγνατία Οδός, Μορέας, Εγνατία Οδός Α.Ε. (Άκτιο),
+  Γέφυρα Ρίου-Αντιρρίου: ο πίνακας της σελίδας τους, με την τιμή που χρεώνεται σήμερα.
 
 Η τιμή του ίδιου του διαχειριστή υπερισχύει πάντα από τις τιμές του Τύπου. Όταν μια σελίδα δεν
 διαβάζεται (άλλαξε μορφή), γράφεται στο fetch-problems.txt και οι υπόλοιπες συνεχίζουν κανονικά.
@@ -16,6 +18,7 @@ import io
 import json
 import re
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -27,17 +30,59 @@ NAODOS = "https://www.naodos.gr/diodia-e-pass/diodia_eisodou/"
 NEAODOS = "https://www.neaodos.gr/highways/tolls/"
 OLYMPIA = "https://www.olympiaodos.gr/Diodia-OLYMPIA-PASS/Times-diodion/"
 
+KENTRIKI = "https://www.kentrikiodos.gr/highways/toll-fees/"
+AEGEAN = "https://www.aegeanmotorway.gr/travel-info/diodia/times-diodiwn/"
+NEODOS = "https://www.neodos.gr/stathmoi-diodion/"
+MOREAS = "https://www.moreas.com.gr/leitourgia/diodia"
+AKTIO = "https://egnatia.eu/gia-ton-politi/stathmoi-diodion-timokatalogoi/"
+GEFYRA = "https://www.gefyra.gr/prices/Times-Diodion/"
+
+F, S = "Μετωπικά Διόδια ", "Πλευρικά Διόδια "
+
 # όπως τα γράφει ο τιμοκατάλογος της Ολυμπίας Οδού → όπως είναι στο αρχείο μας
 OLYMPIA_NAMES = {
-    "ΕΛΕΥΣΙΝΑ": "Μετωπικά Διόδια Ελευσίνας",
-    "Νέα Πέραμος": "Πλευρικά Διόδια Νέας Περάμου",
-    "Πάχη": "Πλευρικά Διόδια Πάχης",
-    "Άγιοι Θεόδωροι": "Πλευρικά Διόδια Αγίων Θεοδώρων",
-    "ΙΣΘΜΟΣ": "Μετωπικά Διόδια Ισθμού",
+    "ΕΛΕΥΣΙΝΑ": F + "Ελευσίνας", "ΙΣΘΜΟΣ": F + "Ισθμού", "ΚΙΑΤΟ": F + "Κιάτου", "ΕΛΑΙΩΝΑΣ": F + "Ελαιώνα",
+    "ΡΙΟ": F + "Ρίου", "ΠΑΤΡΑ": F + "Πάτρας", "ΠΥΡΓΟΣ": F + "Πύργου",
+    "Νέα Πέραμος": S + "Νέας Περάμου", "Πάχη": S + "Πάχης", "Άγιοι Θεόδωροι": S + "Αγίων Θεοδώρων",
+    "Ζευγολατιό": S + "Ζευγολατιού", "Κιάτο": S + "Κιάτου", "Δερβένι": S + "Δερβενίου",
+    "Ακράτα": S + "Ακράτας", "Καλάβρυτα": S + "Καλαβρύτων", "Δρέπανο": S + "Δρεπάνου",
+    "Κάτω Αχαΐα": S + "Κάτω Αχαΐας", "Αμαλιάδα": S + "Αμαλιάδας",
 }
 
+# όπου η σελίδα γράφει τον σταθμό αλλιώς από το αρχείο μας
+ALIASES = {
+    "Μετωπικά Αγίας Τριάδας": F + "Αγίας Τριάδας",
+    "Πλευρικά Μπράλου (Θερμοπυλών)": S + "Μπράλου",
+    "Πλευρικά Διόδια Αγ. Μαρίνας": S + "Αγίας Μαρίνας",
+    "Πλευρικά Στυλίδας (Καραβόμυλου)": S + "Στυλίδας",
+    "Πλευρικοί Μ. Μοναστηρίου": S + "Μεγάλου Μοναστηρίου",
+    "Πλευρικός Μακρυχωρίου(Θ)": S + "Μακρυχωρίου",
+    "Μετωπικά Διόδια Τύρια": F + "Τυριάς",
+    "Μετωπικά Διόδια Παμβώτιδα": F + "Παμβώτιδας",
+    "Μετωπικά Διόδια Μαλακάσι": F + "Μαλακασίου",
+    "Μετωπικά Διόδια Ιεροπηγή": F + "Ιεροπηγής",
+    "Μετωπικά Διόδια Σιάτιστα": F + "Σιάτιστας",
+    "Μετωπικά Διόδια Πολύμυλος": F + "Πολυμύλου",
+    "Μετωπικά Διόδια Μάλγαρα": F + "Μαλγάρων",
+    "Μετωπικά Διόδια Εύζωνοι": F + "Ευζώνων",
+    "Μετωπικά Διόδια Ίασμος": F + "Ιάσμου",
+    "Πλευρικά Διόδια Ανατ. Σιάτιστας": S + "Ανατολικής Σιάτιστας",
+    "Πλευρικά Διόδια Λαγκαδά (Κλάδος 1, Κλάδος 2, Κλάδος 3)": S + "Λαγκαδά",
+    "Πλευρικά Διόδια Γαληψού / Ορφανού": S + "Γαληψού",
+    "Πλευρικά Διόδια Αγ. Ανδρέα": S + "Αγίου Ανδρέα",
+    "Πλευρικά Διόδια Βαφέϊκα": S + "Βαφέικων",
+    "Πλευρικά Διόδια Μεστής": S + "Μέστης",
+    "Πλευρικά Διόδια ΒΙΠΕ Κομοτηνής/Φύλακα": S + "ΒΙ.ΠΕ. Κομοτηνής",
+    "ΑΚΤΙΟΥ": F + "Ακτίου",
+}
+
+OURS = {}  # διαχειριστής → οι σταθμοί του στο αρχείο μας
 problems = []
 changes = []
+
+SITES = (("naodos.gr", "naodos"), ("neaodos.gr", "neaodos"), ("olympiaodos.gr", "olympia"),
+         ("kentrikiodos.gr", "kentriki"), ("aegeanmotorway.gr", "aegean"), ("neodos.gr", "neodos"),
+         ("moreas.com.gr", "moreas"), ("gefyra.gr", "gefyra"), ("egnatia.eu", "aktio"))
 
 
 def get(url):
@@ -73,14 +118,94 @@ def naodos():
     return [("op", "Νέα Αττική Οδός", None, num(m.group(1)))]
 
 
+def cell(x):
+    x = unicodedata.normalize("NFC", html.unescape(re.sub(r"(?s)<[^>]+>", " ", x)))
+    return re.sub(r"\s+", " ", x).strip()
+
+
+def table(url, op, plain=None):
+    """Οι γραμμές «σταθμός, Κατ. 1, Κατ. 2 (επιβατικά), Κατ. 3, Κατ. 4» των πινάκων μιας σελίδας.
+    [plain]: τι είναι ο σταθμός όταν η σελίδα γράφει σκέτο το όνομά του."""
+    raw = get(url).decode("utf-8", "replace")
+    return stations_of([[cell(x) for x in re.findall(r"(?is)<t[dh].*?</t[dh]>", row)]
+                        for row in re.findall(r"(?is)<tr.*?</tr>", raw)], op, plain)
+
+
+def stations_of(rows, op, plain=None):
+    out = {}
+    for c in rows:
+        if len(c) < 5:
+            continue
+        p = [re.fullmatch(r"(\d+(?:[.,]\d{1,2})?) ?€?", x) for x in c[1:5]]
+        if not c[0] or not all(p):
+            continue
+        k = [num(m.group(1)) for m in p]
+        if not k[0] < k[1] < k[2] < k[3]:  # μοτοσικλέτα < επιβατικό < φορτηγό: αλλιώς άλλαξαν οι στήλες
+            raise ValueError(f"οι στήλες τιμών δεν είναι οι αναμενόμενες: {c[:5]}")
+        name = ALIASES.get(c[0])
+        if not name:
+            name = re.sub(r"^Μετωπικ(?:ός|οί|ά)(?: Διόδια)? ", F, c[0])
+            name = re.sub(r"^Πλευρικ(?:ός|οί|ά)(?: Διόδια)? ", S, name)
+            if plain and not name.startswith((F, S)):
+                name = plain + name
+        if out.get(name, k[1]) != k[1]:
+            raise ValueError(f"δύο τιμές για «{name}»")
+        out[name] = k[1]
+    return known(op, out)
+
+
+def known(op, found):
+    """Η σελίδα πρέπει να έχει όλους τους σταθμούς μας αυτού του διαχειριστή, και κανέναν άγνωστο."""
+    missing = [n for n in OURS[op] if n not in found]
+    extra = [n for n in found if n not in OURS[op]]
+    if missing or extra:
+        text = f"λείπουν από τη σελίδα: {missing}, άγνωστοι: {extra}"
+        if len(missing) > len(OURS[op]) // 2:
+            raise ValueError("ο πίνακας τιμών δεν διαβάστηκε, " + text)
+        problems.append(f"{op}: {text}")
+    return [("n", n, None, p) for n, p in found.items()]
+
+
 def neaodos():
     raw = get(NEAODOS)
-    t = page_text(raw)
-    rows = re.findall(r"((?:Μετωπικά|Πλευρικά) Διόδια [^\d€]+?)\s+(\d+(?:,\d+)?) €\s+(\d+(?:,\d+)?) €", t)
+    t = unicodedata.normalize("NFC", page_text(raw))
+    rows = re.findall(r"((?:Μετωπικά|Πλευρικά) Διόδια [^\d€]+?)\s+(\d+(?:,\d+)?) ?€\s+(\d+(?:,\d+)?) ?€", t)
     if len(rows) < 5:
         raise ValueError(f"ο πίνακας τιμών δεν διαβάστηκε ({len(rows)} γραμμές, σελίδα {len(raw)} bytes: «{t[:160]}»)")
     # η δεύτερη στήλη: «Ελαφριά Οχήματα» (επιβατικά)
-    return [("n", name.strip(), None, num(car)) for name, _, car in rows]
+    return known("Νέα Οδός", {name.strip(): num(car) for name, _, car in rows})
+
+
+def kentriki():
+    # η σελίδα δεν έχει πίνακα HTML: «όνομα τιμή € τιμή € τιμή € τιμή €» στη σειρά
+    t = unicodedata.normalize("NFC", page_text(get(KENTRIKI)))
+    price = r"\s+(\d+(?:,\d+)?) ?€"
+    return stations_of(re.findall(r"((?:Μετωπικά|Πλευρικά) [^\d€]+?)" + price * 4, t), "Κεντρική Οδός")
+
+
+def aegean():
+    return table(AEGEAN, "Αυτοκινητόδρομος Αιγαίου")
+
+
+def neodos():
+    return table(NEODOS, "Νέα Εγνατία Οδός")
+
+
+def moreas():
+    return table(MOREAS, "Μορέας", plain=F)
+
+
+def aktio():
+    return table(AKTIO, "Εγνατία Οδός Α.Ε.")
+
+
+def gefyra():
+    t = page_text(get(GEFYRA))
+    # το επιβατικό χωρίς ειδική κάρτα: «… ύψος κάτω των 2 μέτρων) που μπορεί να έχουν ρυμουλκούμενο … € 15,90»
+    m = re.search(r"Επιβατικά Ι\.Χ\. \(είναι όλα τα οχήματα με 4 τροχούς[^€]{0,250}€ ?(\d+,\d{2})", t)
+    if not m:
+        raise ValueError("δεν βρέθηκε η τιμή για «Επιβατικά Ι.Χ.»")
+    return [("n", F + "Γέφυρας Ρίου-Αντιρρίου", None, num(m.group(1)))]
 
 
 def olympia():
@@ -107,7 +232,7 @@ def olympia():
                 out.append(("n", ours, f"{year}-01-01", num(k2)))  # Κατ. 2: επιβατικά
                 got += 1
         if got < len(OLYMPIA_NAMES):
-            raise ValueError(f"ο τιμοκατάλογος {year}: βρέθηκαν {got} από {len(OLYMPIA_NAMES)} σταθμούς της Αττικής")
+            raise ValueError(f"ο τιμοκατάλογος {year}: βρέθηκαν {got} από {len(OLYMPIA_NAMES)} σταθμούς")
     return out
 
 
@@ -151,7 +276,10 @@ def main():
     with open(FILE, encoding="utf-8") as f:
         data = json.load(f)
     stations = data["stations"]
-    for name, fn in (("naodos.gr", naodos), ("neaodos.gr", neaodos), ("olympiaodos.gr", olympia)):
+    for st in stations:
+        OURS.setdefault(st["op"], []).append(st["n"])
+    for name, fn in SITES:
+        fn = globals()[fn]
         found = None
         # a page that fails once (busy server, a passing error page) is tried again before it is reported
         for attempt in range(3):
@@ -174,10 +302,11 @@ def main():
     if changes:
         data["version"] = int(data.get("version", 0)) + 1
         data["updated"] = TODAY.isoformat()
-        data["official"] = f"Επίσημες σελίδες διαχειριστών, έλεγχος {TODAY.isoformat()}: naodos.gr, neaodos.gr, olympiaodos.gr"
+        data["official"] = f"Επίσημες σελίδες διαχειριστών, έλεγχος {TODAY.isoformat()}: " + ", ".join(n for n, _ in SITES)
         with open(FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+            # κάθε θέση σε μία γραμμή
+            f.write(re.sub(r"\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]", r"[\1, \2]",
+                           json.dumps(data, ensure_ascii=False, indent=2)) + "\n")
         print("Αλλαγές:")
         for c in changes:
             print(" -", c)

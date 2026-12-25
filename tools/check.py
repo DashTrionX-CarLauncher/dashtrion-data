@@ -47,8 +47,11 @@ def main():
         bad("Λείπει ο αριθμός version")
     a = new.get("area") or {}
     stations = new.get("stations") or []
-    if len(stations) < 10:
+    if len(stations) < 140:
         bad(f"Πολύ λίγοι σταθμοί ({len(stations)})")
+    names = [s.get("n") for s in stations]
+    for n in sorted({n for n in names if names.count(n) > 1}, key=str):
+        bad(f"Δύο σταθμοί με το ίδιο όνομα: {n}")  # η εφαρμογή τους μετράει με το όνομα
 
     for s in stations:
         name = s.get("n") or "?"
@@ -59,6 +62,8 @@ def main():
                 bad(f"{name}: θέση εκτός περιοχής ({lat},{lon})")
         if not s.get("pts"):
             bad(f"{name}: χωρίς θέση")
+        if "r" in s and not (isinstance(s["r"], (int, float)) and 3 <= s["r"] <= 60):
+            bad(f"{name}: παράλογη απόσταση r {s['r']}")
         prev = None
         last = None
         for pr in s.get("prices") or []:
