@@ -1,6 +1,6 @@
 {
-  "version": 6,
-  "updated": "2026-12-25",
+  "version": 7,
+  "updated": "2026-12-30",
   "vehicle": "car",
   "currency": "EUR",
   "area": {
@@ -12,7 +12,7 @@
   "notice_el": "Οι τιμές διοδίων είναι ενδεικτικές, από δημόσιες ανακοινώσεις των διαχειριστών. Ισχύει πάντα η χρέωση στον σταθμό.",
   "notice_en": "Toll prices are indicative, taken from the operators' public announcements. The charge at the toll station always applies.",
   "sources": "Stations: OpenStreetMap (ODbL), barrier=toll_booth, 2026-12-19. Outline: Natural Earth (public domain). Car prices: the operators' own pages, 2026-12-25 (see official). 2027: Olympia Odos' price list; Attiki Odos 2.60 (cnn.gr 4/12/2026 and others); Thiva main 4.80 (two press reports). A press price is added only when two sources agree. r: how near (m) a road passes to go through the station, where a free road runs close by.",
-  "official": "Επίσημες σελίδες διαχειριστών, έλεγχος 2026-12-25: naodos.gr, neaodos.gr, olympiaodos.gr, kentrikiodos.gr, aegeanmotorway.gr, neodos.gr, moreas.com.gr, gefyra.gr, egnatia.eu",
+  "official": "Επίσημες σελίδες διαχειριστών, έλεγχος 2026-12-30: naodos.gr, neaodos.gr, olympiaodos.gr, kentrikiodos.gr, aegeanmotorway.gr, neodos.gr, moreas.com.gr, gefyra.gr, egnatia.eu",
   "outline": [
     [36.001, 28.435],
     [35.873, 28.388],
@@ -1828,6 +1828,10 @@
         {
           "from": "2026-01-01",
           "p": 4.1
+        },
+        {
+          "from": "2026-12-30",
+          "p": 4.3
         }
       ],
       "pts": [
@@ -1842,6 +1846,10 @@
         {
           "from": "2026-01-01",
           "p": 4.7
+        },
+        {
+          "from": "2026-12-30",
+          "p": 4.9
         }
       ],
       "pts": [
@@ -1856,6 +1864,10 @@
         {
           "from": "2026-01-01",
           "p": 3.0
+        },
+        {
+          "from": "2026-12-30",
+          "p": 3.1
         }
       ],
       "pts": [
@@ -1870,6 +1882,10 @@
         {
           "from": "2026-01-01",
           "p": 3.8
+        },
+        {
+          "from": "2026-12-30",
+          "p": 3.9
         }
       ],
       "pts": [
@@ -1884,6 +1900,10 @@
         {
           "from": "2026-01-01",
           "p": 2.6
+        },
+        {
+          "from": "2026-12-30",
+          "p": 2.7
         }
       ],
       "pts": [
@@ -1898,6 +1918,10 @@
         {
           "from": "2026-01-01",
           "p": 3.0
+        },
+        {
+          "from": "2026-12-30",
+          "p": 3.2
         }
       ],
       "pts": [
@@ -1913,6 +1937,10 @@
         {
           "from": "2026-01-01",
           "p": 1.4
+        },
+        {
+          "from": "2026-12-30",
+          "p": 1.5
         }
       ],
       "pts": [
@@ -1929,6 +1957,10 @@
         {
           "from": "2026-01-01",
           "p": 2.2
+        },
+        {
+          "from": "2026-12-30",
+          "p": 2.3
         }
       ],
       "pts": [
@@ -1944,6 +1976,10 @@
         {
           "from": "2026-01-01",
           "p": 2.8
+        },
+        {
+          "from": "2026-12-30",
+          "p": 2.9
         }
       ],
       "pts": [
@@ -1959,6 +1995,10 @@
         {
           "from": "2026-01-01",
           "p": 0.8
+        },
+        {
+          "from": "2026-12-30",
+          "p": 0.9
         }
       ],
       "pts": [
@@ -1974,6 +2014,10 @@
         {
           "from": "2026-01-01",
           "p": 1.3
+        },
+        {
+          "from": "2026-12-30",
+          "p": 1.4
         }
       ],
       "pts": [
@@ -1987,6 +2031,10 @@
         {
           "from": "2026-01-01",
           "p": 1.4
+        },
+        {
+          "from": "2026-12-30",
+          "p": 1.5
         }
       ],
       "pts": [
@@ -2002,6 +2050,10 @@
         {
           "from": "2026-01-01",
           "p": 2.0
+        },
+        {
+          "from": "2026-12-30",
+          "p": 2.1
         }
       ],
       "pts": [
@@ -2030,6 +2082,10 @@
         {
           "from": "2026-01-01",
           "p": 2.1
+        },
+        {
+          "from": "2026-12-30",
+          "p": 2.2
         }
       ],
       "pts": [
