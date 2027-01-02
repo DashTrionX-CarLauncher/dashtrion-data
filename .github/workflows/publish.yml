@@ -24,6 +24,8 @@ jobs:
         run: for f in $(find data -name '*.json'); do python3 -m json.tool "$f" > /dev/null || exit 1; done
       - name: Φύλακας τιμών (σταματά απότομες ή παράλογες αλλαγές)
         run: python3 tools/check.py
+      - name: Έλεγχος ότι οι λίστες με τις κάμερες διαβάζονται
+        run: python3 tools/cameras.py data
       - name: Ειδοποίηση αν σταμάτησε
         if: failure()
         env:
@@ -38,7 +40,7 @@ jobs:
           test -n "$KEY" || { echo "Λείπει το DATA_SIGNING_KEY"; exit 1; }
           mkdir -p site && cp -r data/. site/
           umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.pem"
-          for f in $(find site -name '*.json'); do openssl dgst -sha256 -sign "$RUNNER_TEMP/key.pem" -out "$f.sig" "$f"; done
+          for f in $(find site -name '*.json' -o -name '*.dat'); do openssl dgst -sha256 -sign "$RUNNER_TEMP/key.pem" -out "$f.sig" "$f"; done
           rm -f "$RUNNER_TEMP/key.pem"
           touch site/.nojekyll
       - uses: actions/upload-pages-artifact@v5

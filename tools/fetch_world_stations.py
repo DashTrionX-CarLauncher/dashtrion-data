@@ -21,6 +21,10 @@
 
 Ο φύλακας, για κάθε χώρα: αν η νέα λίστα έχει απότομα πολύ λιγότερα πρατήρια (πάνω από 15%) ή καθόλου
 ενώ πριν είχε, η λήψη μάλλον ήταν ελλιπής: η χώρα μένει όπως ήταν και γράφεται στο fuel-world-problems.txt.
+
+Από το ίδιο αρχείο κάθε χώρας, αφού έχει ήδη κατέβει, διαβάζονται και οι κάμερες (cameras.py) στο work/cameras/, χωρίς
+δεύτερη λήψη. Από εκεί τις παίρνει η νυχτερινή εργασία των καμερών (fetch_cameras.py). Αν κάτι πάει στραβά με αυτές,
+τα πρατήρια συνεχίζουν κανονικά. Η Ελλάδα δεν είναι μαζί: έχει δική της ανάγνωση κάθε βράδυ.
 """
 import argparse
 import datetime
@@ -35,9 +39,13 @@ import urllib.request
 
 import osmium
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cameras as C                                                     # noqa: E402
+
 ROOT = "data/fuel_stations"
 INDEX = f"{ROOT}/index.json"
 WORK = "work"      # χώρες που έμειναν στη μέση: οι περιοχές που κατέβηκαν ήδη
+C_RAW = f"{WORK}/cameras"  # οι κάμερες κάθε χώρας
 GREECE = "fuel_stations/fuel_stations_gr.json"  # η διαδρομή που διαβάζουν και οι παλαιότερες εκδόσεις
 GEOFABRIK = "https://download.geofabrik.de/index-v1-nogeom.json"
 UA = "dashtrion-data fuel stations (+https://github.com/DashTrionX-CarLauncher/dashtrion-data)"
@@ -88,6 +96,10 @@ def units():
     for p in regions.values():
         kids.setdefault(p.get("parent"), []).append(p)
 
+    def pbf(p):
+        """Το αρχείο μιας περιοχής. Κάποτε λείπει από τον κατάλογο (όπως του Yukon από τις 2026-12-31) ενώ υπάρχει κανονικά: είναι δίπλα στο .poly της."""
+        return p["urls"].get("pbf") or p["urls"]["poly"].removesuffix(".poly") + "-latest.osm.pbf"
+
     def top(p):
         while p.get("parent"):
             p = regions[p["parent"]]
@@ -100,7 +112,7 @@ def units():
             continue
         # μια μεγάλη χώρα κατεβαίνει ανά περιοχή της (μικρότερα αρχεία)· όσες περιοχές είναι χώρες μόνες τους, χωριστά
         parts = [k for k in kids.get(p["id"], []) if not k.get("iso3166-1:alpha2")]
-        pbfs = [k["urls"]["pbf"] for k in parts] or [p["urls"]["pbf"]]
+        pbfs = [pbf(k) for k in parts] or [pbf(p)]
         out[p["id"]] = (p["name"], iso, cont, pbfs)
     return out
 
@@ -198,6 +210,45 @@ def drop_half(uid):
         os.remove(half(uid))
 
 
+def region(url):
+    """Σύντομο όνομα για το αρχείο μιας περιοχής: «europe/italy/centro»"""
+    return url.removeprefix("https://download.geofabrik.de/").removesuffix("-latest.osm.pbf")
+
+
+def camera_file(uid):
+    return f"{C_RAW}/{uid.replace('/', '_')}.json"
+
+
+def keep_cameras(uid, iso, url, pbf, today, problems, force=False):
+    """Οι κάμερες ενός αρχείου στο work/cameras/<χώρα>.json, μία σε κάθε γραμμή. Χώρες όπου ο νόμος δεν επιτρέπει προειδοποίηση: τίποτα."""
+    if all(c in C.QUIET for c in iso):
+        return
+    try:
+        path, name = camera_file(uid), region(url)
+        have = (read(path) or {}).get("parts", {})
+        rows = sorted({(m.src, round(m.at[0], 5), round(m.at[1], 5), m.kind, None if m.dir is None else round(m.dir, 1), int(m.axis), m.limit, int(m.mph), m.rank)
+                       for m in C.cameras(*C.read_pbf(pbf))}, key=lambda r: (r[0][0], int(r[0][1:]), r[1:3]))
+        was = len(have.get(name, {}).get("cams", ()))
+        if was >= 20 and len(rows) < was * 0.7 and not force:          # μάλλον ελλιπές αρχείο: μένουν οι προηγούμενες ως την άλλη εβδομάδα
+            problems.append(f"Κάμερες, {name}: απότομη μείωση {was} → {len(rows)}")
+            return
+        have[name] = {"checked": today, "cams": rows}
+        os.makedirs(C_RAW, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write('{"parts":{\n' + ",\n".join(f'{json.dumps(k)}:{{"checked":"{p["checked"]}","cams":[\n' + ",\n".join(json.dumps(r, separators=(",", ":")) for r in p["cams"]) + "\n]}" for k, p in sorted(have.items())) + "\n}}\n")
+        print(f"    κάμερες: {len(rows)}")
+    except Exception as e:
+        problems.append(f"Κάμερες, {region(url)}: {type(e).__name__}: {e}")
+
+
+def camera_units(all_units):
+    """Ποια αρχεία πρέπει να έχουν διαβαστεί για να είναι πλήρης ο κόσμος (το κοιτάζει το fetch_cameras.py)· όσα έφυγαν από τη Geofabrik φεύγουν κι από εδώ."""
+    want = {u: [region(x) for x in pbfs] for u, (_, iso, _, pbfs) in sorted(all_units.items()) if iso != ["GR"] and not all(c in C.QUIET for c in iso)}
+    os.makedirs(C_RAW, exist_ok=True)
+    with open(f"{C_RAW}/units.json", "w", encoding="utf-8", newline="\n") as f:
+        f.write("{\n" + ",\n".join(f"{json.dumps(u)}:{json.dumps(p, separators=(',', ':'))}" for u, p in want.items()) + "\n}\n")
+
+
 def update(uid, unit, entry, today, problems, tmp, fresh=(), end=float("inf")):
     """Κατεβάζει μια χώρα· True αν άλλαξε κάτι στα αρχεία της."""
     name, iso, cont, pbfs = unit
@@ -214,6 +265,8 @@ def update(uid, unit, entry, today, problems, tmp, fresh=(), end=float("inf")):
                 return False
             f = fetch(url, os.path.join(tmp, "region.osm.pbf"))
             new |= stations(f, greek)
+            if not greek:
+                keep_cameras(uid, iso, url, f, today, problems, uid in fresh)
             os.remove(f)
             done.append(url)
             if len(done) < len(pbfs):
@@ -277,6 +330,7 @@ def main():
     index = read(INDEX) or {"version": 0, "countries": {}}
     entries = index["countries"]
     all_units = units()
+    camera_units(all_units)
     only = {c.strip() for c in args.only.split(",") if c.strip()}
     if only:
         todo = [u for u, (_, iso, _, _) in all_units.items() if u in only or any(c in only for c in iso)]

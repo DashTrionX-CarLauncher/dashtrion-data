@@ -1,0 +1,66 @@
+name: Κάμερες
+# Κάθε βράδυ: η λίστα για τις προειδοποιήσεις καμερών. Η Ελλάδα από το φρέσκο αρχείο της Geofabrik (OpenStreetMap, ODbL),
+# οι άλλες χώρες το πολύ μία φορά την εβδομάδα από όσα έχει ήδη διαβάσει η εργασία των πρατηρίων (work/cameras/).
+on:
+  schedule:
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Ποια λίστα"
+        type: choice
+        options: ["όλες", "gr", "world"]
+        default: "όλες"
+      accept:
+        description: "Πέρασε την αλλαγή που σταμάτησε ο φύλακας (αφού κάποιος την κοίταξε)"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  issues: write
+  actions: write
+concurrency:
+  group: cameras
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Ανάγνωση των καμερών
+        env:
+          ONLY: ${{ inputs.only || 'όλες' }}
+          ACCEPT: ${{ inputs.accept || false }}
+        run: |
+          pip install --quiet osmium
+          args=()
+          if [ "$ONLY" != "όλες" ]; then args+=(--only "$ONLY"); fi
+          if [ "$ACCEPT" = "true" ]; then args+=(--accept); fi
+          python tools/fetch_cameras.py "${args[@]}"
+      - name: Αποθήκευση και δημοσίευση
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain -- data)" ]; then echo "Καμία αλλαγή"; exit 0; fi
+          python tools/cameras.py data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add -A data/cameras
+          git commit -m "Κάμερες ($(date -u +%F))"
+          for n in 1 2 3; do git pull --rebase && git push && break; [ $n = 3 ] && exit 1; sleep 20; done
+          gh workflow run publish.yml --ref main
+      - name: Ειδοποίηση αν η λίστα δεν ανανεώθηκε
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s cameras-problems.txt ] || exit 0
+          title="Η λίστα με τις κάμερες δεν ανανεώθηκε"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq length)
+          [ "$open" = "0" ] || exit 0
+          body="Οι μονάδες κρατούν τη λίστα που έχουν. Αν η αλλαγή είναι σωστή, περνά με το χέρι: Actions, «Κάμερες», Run workflow, με το κουτάκι «Πέρασε την αλλαγή»."$'\n\n'"$(cat cameras-problems.txt)"$'\n\n'"Εκτέλεση: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
